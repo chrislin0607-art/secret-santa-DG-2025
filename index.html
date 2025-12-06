@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>Secret Santa 全自動系統（含提示卡）</title>
+<style>
+  body { font-family: Arial, sans-serif; padding: 20px; max-width: 900px; margin: auto; }
+  h2 { color: #c0392b; }
+  textarea, input, select { width: 100%; padding: 12px; margin: 8px 0; font-size: 16px; }
+  .hidden { display: none; }
+  .box { padding: 20px; background: #f7f7f7; border-radius: 12px; margin-top: 20px; }
+  button { background: #c0392b; color: #fff; width: 100%; padding: 14px; border: none;
+           border-radius: 10px; cursor: pointer; font-size: 18px; margin-top: 10px; }
+  label { font-weight: bold; font-size: 16px; }
+
+  /* 手機排版優化 */
+  @media (max-width: 600px) {
+    body { padding: 16px; }
+    h2 { font-size: 22px; }
+    .box { padding: 16px; }
+    button { font-size: 17px; padding: 12px; }
+    textarea { height: 160px; }
+  }
+</style>
+</head>
+<body>
+
+<h2>🎄 Secret Santa 全自動抽籤 + 提示卡系統</h2>
+<p>步驟 1：主辦人輸入參加者名單 → 系統會自動產生「每個人的專屬填寫提示卡連結」。</p >
+<p>步驟 2：所有人填完提示卡後，主辦人按「開始抽籤」→ 系統自動抽籤 + 自動分配提示卡資訊。</p >
+
+<textarea id="names" placeholder="每行一個名字，例如：&#10;Chris&#10;Kelly&#10;David"></textarea>
+<button onclick="generateForms()">生成提示卡連結</button>
+
+<div id="formsSection" class="box hidden"></div>
+
+<button id="drawBtn" class="hidden" onclick="startDraw()">開始抽籤（所有人填完提示卡後按）</button>
+<div id="result" class="box hidden"></div>
+
+<script>
+let participants = [];
+let formLinks = {};
+let formData = {};
+
+// 1. 在載入時，嘗試從 localStorage 讀取數據
+function loadFormData() {
+    const storedData = localStorage.getItem('secretSantaFormData');
+    if (storedData) {
+        formData = JSON.parse(storedData);
+        participants = Object.keys(formData);
+        if(participants.length > 0) {
+            document.getElementById("names").value = participants.join('\n');
+            generateForms(false); 
+        }
+    }
+}
+
+// 輔助函數：將數據儲存到 localStorage
+function saveFormData() {
+    localStorage.setItem('secretSantaFormData', JSON.stringify(formData));
+}
+
+function generateForms(isNew = true) {
+    if(isNew) {
+        const input = document.getElementById("names").value.trim();
+        if (!input) return alert("請輸入名稱");
+        participants = input.split("\n").map(n => n.trim()).filter(n => n);
+        
+        if (participants.length < 3) return alert("至少 3 個人參加");
+        // 清除舊數據
+        formData = {};
+        saveFormData(); 
+    }
+
+    const base = window.location.href.split("?")[0];
+    let html = `<h3>請把以下提示卡填寫連結分別發給每位參加者：</h3>`;
+
+    participants.forEach(name => {
+        const status = formData[name] ? ' (✅ 已填寫)' : ' (❌ 未填寫)';
+        const token = btoa(encodeURIComponent(JSON.stringify({ name })));
+        const url = `${base}?form=${token}`;
+        formLinks[name] = url;
+        html += `<p><b>${name}</b>${status} 的提示卡連結：<br><a href="${url}" target="_blank">${url}</a ></p ><hr>`;
+    });
+
+    document.getElementById("formsSection").innerHTML = html;
+    document.getElementById("formsSection").classList.remove("hidden");
+    document.getElementById("drawBtn").classList.remove("hidden");
+    
+    if (Object.keys(formData).length === participants.length && participants.length > 0) {
+        document.getElementById("drawBtn").innerText = "開始抽籤（所有人都已填寫）";
+    } else {
+        document.getElementById("drawBtn").innerText = `開始抽籤（還有 ${participants.length - Object.keys(formData).length} 人未填）`;
+    }
+}
+
+function shuffle(arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+}
+
+function startDraw() {
+    if (Object.keys(formData).length !== participants.length)
+        return alert(`還有 ${participants.length - Object.keys(formData).length} 位參加者尚未填寫提示卡！`);
+
+    let receivers = shuffle([...participants]);
+
+    let attempts = 0;
+    while (receivers.some((r, i) => r === participants[i]) && attempts < 100) {
+        receivers = shuffle([...participants]);
+        attempts++;
+    }
+    
+    if (attempts >= 100) {
+         return alert("無法在 100 次嘗試內找到沒有人抽到自己的配對，請重試！");
+    }
+
+    let base = window.location.href.split("?")[0];
+    let output = `<h3>抽籤完成！以下是每個人的專屬查詢連結：</h3>`;
+
+    participants.forEach((sender, i) => {
+        const receiver = receivers[i];
+        const card = formData[receiver];
+        const token = btoa(encodeURIComponent(JSON.stringify({ sender, receiver, card })));
+        const url = `${base}?result=${token}`;
+        output += `<p><b>${sender}</b> 的查看連結：<br><a href="${url}" target="_blank">${url}</a ></p ><hr>`;
+    });
+
+    document.getElementById("result").innerHTML = output;
+    document.getElementById("result").classList.remove("hidden");
+    // 抽籤完成後清除所有已填寫資料，避免重複抽籤或誤操作
+    localStorage.removeItem('secretSantaFormData');
+}
+
+const params = new URLSearchParams(window.location.search);
+
+if (params.has("form")) {
+    const data = JSON.parse(decodeURIComponent(atob(params.get("form"))));
+    const name = data.name;
+    document.body.innerHTML = `
+    <div class="box">
+      <h2>🎁 ${name} 的提示卡</h2>
+      <p>請為你的 Secret Santa 填寫一些提示！</p>
+      <label>1. 喜歡的顏色</label><input id="c1" placeholder="例如：藍色、灰色、米白">
+      <label>2. 喜歡的形狀 / 外觀</label><input id="c2" placeholder="例如：圓形、幾何圖案、有可愛動物圖案">
+      <label>3. 偏好的風格（可愛 / 簡約 / 有趣 / 聖誕風）</label><input id="c3" placeholder="例如：簡約風格，實用性高">
+      <label>4. 希望避免的物品類型</label><input id="c4" placeholder="例如：食物、化妝品、體積太大或太小的東西">
+      <label>5. 預算範圍 (例如 100–200 RMB) 中，你較偏向（實用/小物/擺設/吃的）</label><input id="c5" placeholder="例如：實用性的小物或小家電">
+      <label>6. 其他小提示（可不填）</label><textarea id="c6" placeholder="例如：辦公室用得到、喜歡香氛蠟燭但不喜歡太甜的味道"></textarea>
+      <button onclick="submitForm('${name}')">提交提示卡</button>
+    </div>`;
+}
+
+function submitForm(name) {
+    const cardData = {
+        color: document.getElementById("c1").value || '未提供',
+        shape: document.getElementById("c2").value || '未提供',
+        style: document.getElementById("c3").value || '未提供',
+        avoid: document.getElementById("c4").value || '未提供',
+        type: document.getElementById("c5").value || '未提供',
+        note: document.getElementById("c6").value || '無'
+    };
+    
+    if (cardData.color === '未提供' && cardData.shape === '未提供' && cardData.style === '未提供' && cardData.avoid === '未提供' && cardData.type === '未提供') {
+        return alert("請至少填寫幾項資訊幫助你的 Secret Santa！");
+    }
+
+    try {
+        if (window.opener && window.opener.localStorage) {
+            let organizerData = JSON.parse(window.opener.localStorage.getItem('secretSantaFormData') || '{}');
+            organizerData[name] = cardData;
+            window.opener.localStorage.setItem('secretSantaFormData', JSON.stringify(organizerData));
+            if (window.opener.document.getElementById("formsSection")) {
+                window.opener.location.reload(); 
+            }
+        }
+    } catch (e) {
+        console.error("無法寫入主辦人的 localStorage", e);
+    }
+    
+    document.body.innerHTML = `<div class="box"><h2>✅ 提示卡填寫完成！</h2><p>你可以關閉此頁面，並通知主辦人你已完成填寫。</p></div>`;
+}
+
+if (params.has("result")) {
+    const data = JSON.parse(decodeURIComponent(atob(params.get("result"))));
+    document.body.innerHTML = `
+    <div class="box">
+      <h2>🎄 你的交換禮物對象</h2>
+      <p><b>${data.sender}</b>，你要準備禮物給：</p >
+      <h2 style="font-size: 32px; color: #27ae60;">${data.receiver}</h2>
+      <hr>
+      <h3>🎁 對方的提示卡資訊</h3>
+      <p><b>1. 喜歡的顏色：</b> ${data.card.color}</p >
+      <p><b>2. 喜歡的形狀 / 外觀：</b> ${data.card.shape}</p >
+      <p><b>3. 偏好的風格：</b> ${data.card.style}</p >
+      <p><b>4. 希望避免：</b> ${data.card.avoid}</p >
+      <p><b>5. 喜歡的類型：</b> ${data.card.type}</p >
+      <p><b>6. 其他：</b> ${data.card.note}</p >
+    </div>`;
+}
+
+if (!params.has("form") && !params.has("result")) {
+    loadFormData();
+}
+</script>
+</body>
+</html>
